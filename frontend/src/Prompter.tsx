@@ -35,7 +35,17 @@ export default function Prompter({
     y = useRef(0);
   const mode = useRef(session.reading.state);
   mode.current = session.reading.state;
+  const tp2 = session.settings.prompterStyle === "tp2";
   const tokens = useMemo(() => words(session.script), [session.script]);
+  const promptBlocks = useMemo(() => {
+    let start = 0;
+    return (session.script?.blocks ?? []).map((block, index) => {
+      const blockTokens = block.text.match(/\S+/g) || [];
+      const item = { block, index, tokens: blockTokens, start };
+      start += blockTokens.length;
+      return item;
+    });
+  }, [session.script]);
   const groups = useMemo(
     () =>
       Array.from({ length: Math.ceil(tokens.length / 80) }, (_, i) =>
@@ -65,6 +75,7 @@ export default function Prompter({
     session.reading.position,
     session.settings.fontSize,
     session.settings.guide,
+    session.settings.prompterStyle,
     tokens,
   ]);
   useEffect(() => {
@@ -85,9 +96,9 @@ export default function Prompter({
     // A saved edit can move the current block even while paused or silent.
     y.current = target.current;
     if (viewport.current) viewport.current.scrollTop = Math.max(0, y.current);
-  }, [tokens]);
+  }, [tokens, tp2]);
   return (
-    <div className={"prompter-wrap " + (small ? "small" : "")} style={{
+    <div className={`prompter-wrap ${small ? "small" : ""} ${tp2 ? "prompter-tp2" : ""}`} style={{
       transform: small ? undefined : `rotate(${session.settings.upsideDown ? 180 : 0}deg) scaleX(${session.settings.mirror ? -1 : 1})`,
     }}>
       <div
@@ -107,9 +118,40 @@ export default function Prompter({
       >
         <div
           className="prompter-copy"
-          style={{ paddingTop: small ? "100px" : "35vh" }}
+          style={{ paddingTop: tp2 ? "0" : small ? "100px" : "35vh" }}
         >
-          {tokens.length ? (
+          {tp2 ? (
+            promptBlocks.length ? promptBlocks.map(({ block, index, tokens: blockTokens, start }) => {
+              const normalizedKind = block.kind
+                .normalize("NFD")
+                .replace(/[\u0300-\u036f]/g, "")
+                .toLocaleLowerCase("pt-BR")
+                .replace(/[^a-z0-9]/g, "");
+              const coveredNote = normalizedKind.startsWith("notacoberta");
+              const showKind = block.kind.trim() &&
+                block.kind.trim().toLocaleLowerCase("pt-BR") !== block.title.trim().toLocaleLowerCase("pt-BR");
+              return (
+                <section className="tp2-block" key={block.id}>
+                  <div className="tp2-retranca">
+                    [{String(index + 1).padStart(2, "0")}] {block.title}
+                    {showKind && ` / ${block.kind}`}
+                  </div>
+                  <div className={coveredNote ? "tp2-block-text tp2-covered-note" : "tp2-block-text"}>
+                    <WordGroup
+                      tokens={blockTokens}
+                      start={start}
+                      active={
+                        session.reading.position >= start &&
+                        session.reading.position < start + blockTokens.length
+                          ? session.reading.position - start
+                          : -1
+                      }
+                    />
+                  </div>
+                </section>
+              );
+            }) : <span>Carregue um roteiro no painel do operador.</span>
+          ) : tokens.length ? (
             groups.map((group, i) => (
               <WordGroup
                 key={i}

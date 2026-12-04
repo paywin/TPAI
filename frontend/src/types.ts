@@ -14,6 +14,7 @@ export type Script = {
   blocks: Block[];
 };
 export type Settings = {
+  prompterStyle: "classic" | "tp2";
   fontSize: number;
   mirror: boolean;
   upsideDown: boolean;
@@ -47,6 +48,7 @@ export type Session = {
 export const defaults: Session = {
   script: null,
   settings: {
+    prompterStyle: "classic",
     fontSize: 56,
     mirror: false,
     upsideDown: false,

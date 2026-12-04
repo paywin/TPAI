@@ -560,10 +560,15 @@ export default function App() {
                     <label>
                       Tipo
                       <input
+                        list="prompter-block-kinds"
                         value={draft.blocks[active].kind}
                         onChange={(e) => updateBlock({ kind: e.target.value })}
                       />
+                      <datalist id="prompter-block-kinds">
+                        <option value="Nota coberta" />
+                      </datalist>
                     </label>
+                    <p className="help block-kind-help">No TP 2, use “Nota coberta” para sublinhar a fala sobre o VT.</p>
                   </div>
                   <label className="body-label">
                     Texto para leitura
@@ -801,6 +806,20 @@ export default function App() {
                   </div>
                 </section>
                 <aside className="settings-panel">
+                  <div className="section-label">VISUAL DO TELEPROMPTER</div>
+                  <label>
+                    Modelo da tela
+                    <select
+                      value={state.settings.prompterStyle}
+                      onChange={(e) =>
+                        settings({ prompterStyle: e.target.value as Settings["prompterStyle"] })
+                      }
+                    >
+                      <option value="classic">Padrão atual</option>
+                      <option value="tp2">TP 2 · Retranca e nota coberta</option>
+                    </select>
+                  </label>
+                  <p className="help">O TP 2 mostra o título do bloco em destaque antes do texto. A tela do apresentador acompanha esta escolha.</p>
                   <GestureControl available={!!total} onAction={action => send({ type: 'gesture', action })} />
                   <div className="section-label">ENTRADA DE ÁUDIO</div>
                   <p className="help" role="status">{!health ? "Servidor desconectado: execute npm start na raiz." : state.settings.provider === "gemini" ? (health.gemini_configured ? "Chave Gemini configurada no servidor." : "Gemini sem chave: preencha GEMINI_API_KEY no .env e reinicie.") : (health.vosk_ready ? "Modelo Vosk instalado e disponível." : "Modelo local ausente: execute npm run setup.")}</p>
