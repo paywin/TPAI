@@ -48,7 +48,7 @@ export type Session = {
 export const defaults: Session = {
   script: null,
   settings: {
-    prompterStyle: "classic",
+    prompterStyle: "tp2",
     fontSize: 56,
     mirror: false,
     upsideDown: false,

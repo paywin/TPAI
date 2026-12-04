@@ -1,5 +1,5 @@
 import { uid } from "./id";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
 import { Block, Script, Settings, words } from "./types";
 import { initial } from "./seed";
 import { api, cacheGet, validateImport } from "./storage";
@@ -31,6 +31,12 @@ export default function App() {
   const [dragged, setDragged] = useState<string | null>(null);
   const [dropTarget, setDropTarget] = useState<string | null>(null);
   const [page, setPage] = useState<"library" | "editor" | "studio">("library");
+  const [splitMonitor, setSplitMonitor] = useState(false);
+  const [operatorPaneWidth, setOperatorPaneWidth] = useState(320);
+  const [operatorPaneHeight, setOperatorPaneHeight] = useState(() =>
+    Math.max(280, Math.min(520, window.innerHeight * 0.8)),
+  );
+  const [operatorZoom, setOperatorZoom] = useState(100);
   const [query, setQuery] = useState("");
   const [notice, setNotice] = useState("");
   const [dirty, setDirty] = useState(false);
@@ -39,12 +45,44 @@ export default function App() {
   const [simulation, setSimulation] = useState("");
   const file = useRef<HTMLInputElement>(null);
   const presenterOptions = useRef<HTMLDialogElement>(null);
+  const monitorPreviews = useRef<HTMLDivElement>(null);
+  const monitorResize = useRef<{ axis: "width" | "height"; start: number; size: number } | null>(null);
   const stateRef = useRef(state);
   stateRef.current = state;
   const sendRef = useRef(send);
   sendRef.current = send;
   const position = state.reading.position,
     total = words(state.script).length;
+  const currentKind = draft?.blocks[active]?.kind ?? "";
+  const normalizedKind = currentKind.trim().toLocaleLowerCase("pt-BR");
+  const kindChoice = normalizedKind === "nota coberta" || normalizedKind === "entrevista"
+    ? normalizedKind
+    : "custom";
+  useEffect(() => {
+    if (!splitMonitor) return;
+    const width = monitorPreviews.current?.clientWidth ?? 0;
+    if (width > 0) setOperatorPaneWidth(Math.max(220, Math.round((width - 10) / 2)));
+  }, [splitMonitor]);
+  useEffect(() => {
+    if (!splitMonitor || !monitorPreviews.current) return;
+    const previews = monitorPreviews.current;
+    const constrainWidth = () => {
+      const maxWidth = Math.max(220, previews.clientWidth - 230);
+      setOperatorPaneWidth((width) => Math.min(width, maxWidth));
+    };
+    const observer = new ResizeObserver(constrainWidth);
+    observer.observe(previews);
+    constrainWidth();
+    return () => observer.disconnect();
+  }, [splitMonitor]);
+  useEffect(() => {
+    const constrainHeight = () => {
+      const maxHeight = Math.max(280, Math.min(window.innerHeight * 0.8, 900));
+      setOperatorPaneHeight((height) => Math.min(height, maxHeight));
+    };
+    window.addEventListener("resize", constrainHeight);
+    return () => window.removeEventListener("resize", constrainHeight);
+  }, []);
   useEffect(() => {
     if (presenter) return;
     let cancelled = false;
@@ -219,6 +257,43 @@ export default function App() {
   };
   const settings = (patch: Partial<Settings>) =>
     send({ type: "settings", settings: patch });
+  const beginMonitorResize = (axis: "width" | "height", event: ReactPointerEvent<HTMLDivElement>) => {
+    event.preventDefault();
+    event.currentTarget.setPointerCapture(event.pointerId);
+    monitorResize.current = {
+      axis,
+      start: axis === "width" ? event.clientX : event.clientY,
+      size: axis === "width" ? operatorPaneWidth : operatorPaneHeight,
+    };
+  };
+  const moveMonitorResize = (event: ReactPointerEvent<HTMLDivElement>) => {
+    const resize = monitorResize.current;
+    if (!resize) return;
+    const pointer = resize.axis === "width" ? event.clientX : event.clientY;
+    const nextSize = resize.size + pointer - resize.start;
+    if (resize.axis === "width") {
+      const maxWidth = Math.max(220, (monitorPreviews.current?.clientWidth ?? 1000) - 230);
+      setOperatorPaneWidth(Math.max(220, Math.min(nextSize, maxWidth)));
+    } else {
+      const maxHeight = Math.max(280, Math.min(window.innerHeight * 0.8, 900));
+      setOperatorPaneHeight(Math.max(280, Math.min(nextSize, maxHeight)));
+    }
+  };
+  const endMonitorResize = () => { monitorResize.current = null; };
+  const keyMonitorResize = (axis: "width" | "height", event: ReactKeyboardEvent<HTMLDivElement>) => {
+    const delta = axis === "width"
+      ? event.key === "ArrowLeft" ? -20 : event.key === "ArrowRight" ? 20 : 0
+      : event.key === "ArrowUp" ? -20 : event.key === "ArrowDown" ? 20 : 0;
+    if (!delta) return;
+    event.preventDefault();
+    if (axis === "width") {
+      const maxWidth = Math.max(220, (monitorPreviews.current?.clientWidth ?? 1000) - 230);
+      setOperatorPaneWidth((width) => Math.max(220, Math.min(width + delta, maxWidth)));
+    } else {
+      const maxHeight = Math.max(280, Math.min(window.innerHeight * 0.8, 900));
+      setOperatorPaneHeight((height) => Math.max(280, Math.min(height + delta, maxHeight)));
+    }
+  };
   const exportScript = (s: Script) => {
     const url = URL.createObjectURL(
       new Blob([JSON.stringify(s, null, 2)], { type: "application/json" }),
@@ -557,18 +632,36 @@ export default function App() {
                         }
                       />
                     </label>
-                    <label>
-                      Tipo
-                      <input
-                        list="prompter-block-kinds"
-                        value={draft.blocks[active].kind}
-                        onChange={(e) => updateBlock({ kind: e.target.value })}
-                      />
-                      <datalist id="prompter-block-kinds">
-                        <option value="Nota coberta" />
-                      </datalist>
-                    </label>
-                    <p className="help block-kind-help">No TP 2, use “Nota coberta” para sublinhar a fala sobre o VT.</p>
+                    <div className="kind-field">
+                      <label htmlFor="block-kind-choice">Tipo</label>
+                      <select
+                        id="block-kind-choice"
+                        value={kindChoice}
+                        aria-describedby="block-kind-help"
+                        onChange={(e) => updateBlock({
+                          kind: e.target.value === "custom"
+                            ? ""
+                            : e.target.value === "nota coberta"
+                              ? "Nota coberta"
+                              : "Entrevista",
+                        })}
+                      >
+                        <option value="nota coberta">Nota coberta</option>
+                        <option value="entrevista">Entrevista</option>
+                        <option value="custom">Outro tipo (digitar)</option>
+                      </select>
+                      {kindChoice === "custom" && (
+                        <input
+                          maxLength={100}
+                          aria-label="Tipo personalizado"
+                          aria-describedby="block-kind-help"
+                          placeholder="Digite o tipo"
+                          value={currentKind}
+                          onChange={(e) => updateBlock({ kind: e.target.value })}
+                        />
+                      )}
+                    </div>
+                    <p id="block-kind-help" className="help block-kind-help">No TP 2, “Nota coberta” sublinha o texto. “Entrevista” mantém a fala sem sublinhado. Você também pode escolher “Outro tipo” e digitar.</p>
                   </div>
                   <label className="body-label">
                     Texto para leitura
@@ -667,23 +760,90 @@ export default function App() {
                     {state.script.program} · {total} palavras
                   </p>
                 </div>
-                <button className="primary" onClick={() => presenterOptions.current?.showModal()}>
-                  Abrir tela do apresentador ↗
-                </button>
+                <div className="studio-view-actions">
+                  <button
+                    type="button"
+                    aria-pressed={splitMonitor}
+                    onClick={() => setSplitMonitor((value) => !value)}
+                  >
+                    {splitMonitor ? "Juntar telas" : "Dividir tela"}
+                  </button>
+                  <button className="primary" onClick={() => presenterOptions.current?.showModal()}>
+                    Abrir tela do apresentador ↗
+                  </button>
+                </div>
               </div>
               <div className="studio-layout">
                 <section className="monitor-panel">
-                  <div className="monitor-header">
-                    <span>RETORNO DO APRESENTADOR</span>
-                    <span
-                      className={
-                        "tracking " + state.reading.state.toLowerCase()
-                      }
-                    >
-                      {stateNames[state.reading.state]}
-                    </span>
+                  <div
+                    className={"monitor-previews" + (splitMonitor ? " split" : "")}
+                    ref={monitorPreviews}
+                    style={splitMonitor ? {
+                      gridTemplateColumns: `${operatorPaneWidth}px 10px minmax(0, 1fr)`,
+                    } : undefined}
+                  >
+                    {splitMonitor && (
+                      <aside className="operator-reader" style={{ height: operatorPaneHeight }}>
+                        <div className="operator-reader-header">
+                          <span>LEITURA DO OPERADOR</span>
+                          <div className="operator-zoom">
+                            <button aria-label="Diminuir zoom" onClick={() => setOperatorZoom((zoom) => Math.max(50, zoom - 10))}>−</button>
+                            <output>{operatorZoom}%</output>
+                            <button aria-label="Aumentar zoom" onClick={() => setOperatorZoom((zoom) => Math.min(180, zoom + 10))}>+</button>
+                          </div>
+                        </div>
+                        <div className="operator-reader-viewport">
+                          <Prompter
+                            session={state}
+                            small
+                            independent
+                            fontSizeOverride={Math.max(16, state.settings.fontSize * operatorZoom / 100)}
+                          />
+                        </div>
+                        <div
+                          className="operator-height-resizer"
+                          role="separator"
+                          aria-label="Redimensionar altura da leitura do operador"
+                          aria-orientation="horizontal"
+                          aria-valuenow={operatorPaneHeight}
+                          aria-valuemin={280}
+                          aria-valuemax={Math.max(280, Math.min(window.innerHeight * 0.8, 900))}
+                          tabIndex={0}
+                          onKeyDown={(event) => keyMonitorResize("height", event)}
+                          onPointerDown={(event) => beginMonitorResize("height", event)}
+                          onPointerMove={moveMonitorResize}
+                          onPointerUp={endMonitorResize}
+                          onPointerCancel={endMonitorResize}
+                        />
+                      </aside>
+                    )}
+                    {splitMonitor && (
+                      <div
+                        className="monitor-width-resizer"
+                        role="separator"
+                        aria-label="Redimensionar largura da leitura do operador"
+                        aria-orientation="vertical"
+                        aria-valuenow={operatorPaneWidth}
+                        aria-valuemin={220}
+                        aria-valuemax={Math.max(220, (monitorPreviews.current?.clientWidth ?? 1000) - 230)}
+                        tabIndex={0}
+                        onKeyDown={(event) => keyMonitorResize("width", event)}
+                        onPointerDown={(event) => beginMonitorResize("width", event)}
+                        onPointerMove={moveMonitorResize}
+                        onPointerUp={endMonitorResize}
+                        onPointerCancel={endMonitorResize}
+                      />
+                    )}
+                    <section className="presenter-preview">
+                      <div className="monitor-header">
+                        <span>RETORNO DO APRESENTADOR</span>
+                        <span className={"tracking " + state.reading.state.toLowerCase()}>
+                          {stateNames[state.reading.state]}
+                        </span>
+                      </div>
+                      <Prompter session={state} small />
+                    </section>
                   </div>
-                  <Prompter session={state} small />
                   <div className="transport">
                     <button
                       onClick={() => send({ type: "manual", position: 0 })}
@@ -815,11 +975,11 @@ export default function App() {
                         settings({ prompterStyle: e.target.value as Settings["prompterStyle"] })
                       }
                     >
-                      <option value="classic">Padrão atual</option>
-                      <option value="tp2">TP 2 · Retranca e nota coberta</option>
+                      <option value="tp2">TP 2 · Padrão</option>
+                      <option value="classic">Padrão anterior</option>
                     </select>
                   </label>
-                  <p className="help">O TP 2 mostra o título do bloco em destaque antes do texto. A tela do apresentador acompanha esta escolha.</p>
+                  <p className="help">O TP 2 organiza a retranca e o texto automaticamente. A tela do apresentador acompanha esta escolha.</p>
                   <GestureControl available={!!total} onAction={action => send({ type: 'gesture', action })} />
                   <div className="section-label">ENTRADA DE ÁUDIO</div>
                   <p className="help" role="status">{!health ? "Servidor desconectado: execute npm start na raiz." : state.settings.provider === "gemini" ? (health.gemini_configured ? "Chave Gemini configurada no servidor." : "Gemini sem chave: preencha GEMINI_API_KEY no .env e reinicie.") : (health.vosk_ready ? "Modelo Vosk instalado e disponível." : "Modelo local ausente: execute npm run setup.")}</p>
